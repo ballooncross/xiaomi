@@ -1,5 +1,6 @@
 <script lang="ts">
   import { trackUsage } from '$lib/usage';
+  import { markShownTrendsRead, unreadShownTrendIds } from '$lib/mark-shown-trends-read';
   import { goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
   import NutritionView from '$lib/components/NutritionView.svelte';
@@ -116,6 +117,8 @@
   const PREFERENCE_PAGE_SIZE = 24;
   let preferenceLimit = $state(PREFERENCE_PAGE_SIZE);
   let feedbackPending = $state<string | null>(null);
+  let markingAllRead = $state(false);
+  let markAllReadError = $state('');
   let addWatchPending = $state(false);
 
   let coeData = $state<CoePayload | null>(null);
@@ -451,6 +454,8 @@
       .filter((item) => item.kind !== 'concert' && item.status !== 'dismissed' && item.status !== 'viewed' && !item.viewedAt)
       .sort(sortRadarItemsForDisplay)
   );
+  const shownTrendItems = $derived([...visibleItems.slice(0, 3), ...trendItems]);
+  const unreadShownTrendCount = $derived(unreadShownTrendIds(shownTrendItems).length);
   const timelineItems = $derived(
     items
       .filter((item) => item.kind === 'concert' && item.startsAt && item.status !== 'dismissed' && item.status !== 'viewed' && !item.viewedAt)
@@ -495,40 +500,58 @@
     return reminderRepeat === 'annual' ? `每年按${date}提醒` : `按${date}提醒一次`;
   });
 
+  async function markAllShownTrendsRead() {
+    if (markingAllRead || activeView !== 'trends') return;
+    markingAllRead = true;
+    markAllReadError = '';
+    try {
+      const failed = await markShownTrendsRead(shownTrendItems, (id) => sendFeedback(id, 'viewed'));
+      if (failed) markAllReadError = `${failed} 条未能标记为已读，请重试。`;
+    } finally {
+      markingAllRead = false;
+    }
+  }
+
   async function sendFeedback(itemId: string, action: FeedbackAction) {
     feedbackPending = `${itemId}:${action}`;
-    const response = await fetch('/api/feedback', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ itemId, action })
-    });
+    try {
+      const response = await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ itemId, action })
+      });
 
-    if (response.ok) {
-      const now = new Date().toISOString();
-      const sourceItem = items.find((item) => item.id === itemId) ?? savedItems.find((item) => item.id === itemId);
-      const updateItemStatus = (item: RadarItem): RadarItem => {
-        if (item.id !== itemId) return item;
-        if (action === 'save') return { ...item, status: 'saved', savedAt: now, trackingAt: undefined };
-        if (action === 'track') return { ...item, status: 'tracking', savedAt: item.savedAt ?? now, trackingAt: now };
-        if (action === 'unsave') {
-          return { ...item, status: item.viewedAt ? 'viewed' : 'new', savedAt: undefined, trackingAt: undefined };
+      if (response.ok) {
+        const now = new Date().toISOString();
+        const sourceItem = items.find((item) => item.id === itemId) ?? savedItems.find((item) => item.id === itemId);
+        const updateItemStatus = (item: RadarItem): RadarItem => {
+          if (item.id !== itemId) return item;
+          if (action === 'save') return { ...item, status: 'saved', savedAt: now, trackingAt: undefined };
+          if (action === 'track') return { ...item, status: 'tracking', savedAt: item.savedAt ?? now, trackingAt: now };
+          if (action === 'unsave') {
+            return { ...item, status: item.viewedAt ? 'viewed' : 'new', savedAt: undefined, trackingAt: undefined };
+          }
+          if (action === 'not_relevant' || action === 'less_like_this') {
+            return { ...item, status: 'dismissed', savedAt: undefined, trackingAt: undefined };
+          }
+          if (action === 'viewed') {
+            const status = isSavedItem(item) ? item.status : 'viewed';
+            return { ...item, status, viewedAt: now };
+          }
+          return item;
+        };
+        items = items.map(updateItemStatus);
+        savedItems = savedItems.map(updateItemStatus);
+        if ((action === 'save' || action === 'track') && sourceItem && !savedItems.some((item) => item.id === itemId)) {
+          savedItems = [updateItemStatus(sourceItem), ...savedItems];
         }
-        if (action === 'not_relevant' || action === 'less_like_this') {
-          return { ...item, status: 'dismissed', savedAt: undefined, trackingAt: undefined };
-        }
-        if (action === 'viewed') {
-          const status = isSavedItem(item) ? item.status : 'viewed';
-          return { ...item, status, viewedAt: now };
-        }
-        return item;
-      };
-      items = items.map(updateItemStatus);
-      savedItems = savedItems.map(updateItemStatus);
-      if ((action === 'save' || action === 'track') && sourceItem && !savedItems.some((item) => item.id === itemId)) {
-        savedItems = [updateItemStatus(sourceItem), ...savedItems];
       }
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      feedbackPending = null;
     }
-    feedbackPending = null;
   }
 
   async function markDuplicate(itemId: string) {
@@ -2691,10 +2714,22 @@
         <h2>{activeView === 'trends' ? '趋势流' : activeView === 'concerts' ? '演出流' : '重点推荐'}</h2>
         {#if activeView === 'home'}
           <a class="source-link" href={viewPaths.trends}>查看全部趋势 →</a>
+        {:else if activeView === 'trends'}
+          <button
+            class="small-button"
+            type="button"
+            title="仅标记当前显示的趋势"
+            disabled={markingAllRead || feedbackPending !== null || unreadShownTrendCount === 0}
+            onclick={markAllShownTrendsRead}
+          >{markingAllRead ? '标记中...' : '全部标为已读'}</button>
         {:else}
           <span>记录反馈状态</span>
         {/if}
       </div>
+
+      {#if activeView === 'trends' && markAllReadError}
+        <p role="alert">{markAllReadError}</p>
+      {/if}
 
       {#if topItem}
         <div class="story-grid">
