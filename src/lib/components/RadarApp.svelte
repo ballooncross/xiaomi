@@ -1638,7 +1638,18 @@
                       saveNotifyPrefs({ digestTrends: (event.currentTarget as HTMLInputElement).checked })
                     }
                   />
-                  趋势与演出摘要（单独一条消息）
+                  每日趋势摘要（单独一条消息）
+                </label>
+                <label class="check-row" style="font-size:12px">
+                  <input
+                    type="checkbox"
+                    checked={notifyPrefs.digestShows}
+                    disabled={notifyPrefsPending || !telegramLinked}
+                    onchange={(event) =>
+                      saveNotifyPrefs({ digestShows: (event.currentTarget as HTMLInputElement).checked })
+                    }
+                  />
+                  演出摘要（单独一条消息）
                 </label>
                 <label class="check-row" style="font-size:12px">
                   <input

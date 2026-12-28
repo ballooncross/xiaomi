@@ -5,6 +5,7 @@ describe('notify prefs', () => {
 	it('defaults digest on and COE off', () => {
 		expect(DEFAULT_NOTIFY_PREFS).toEqual({
 			digestTrends: true,
+			digestShows: true,
 			digestDates: true,
 			coe: false
 		});
@@ -19,6 +20,7 @@ describe('notify prefs', () => {
 			)
 		).toEqual({
 			digestTrends: false,
+			digestShows: false,
 			digestDates: true,
 			coe: true
 		});
@@ -27,6 +29,7 @@ describe('notify prefs', () => {
 	it('merges partial patches', () => {
 		expect(mergeNotifyPrefs(DEFAULT_NOTIFY_PREFS, { coe: true })).toEqual({
 			digestTrends: true,
+			digestShows: true,
 			digestDates: true,
 			coe: true
 		});

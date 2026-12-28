@@ -1,8 +1,9 @@
 /** Per-user Telegram notification preferences (shared client + server). */
 
 export type NotifyPrefs = {
-	/** Daily / manual radar digest (concerts + trends). */
+	/** Daily / manual trends digest. */
 	digestTrends: boolean;
+	digestShows: boolean;
 	/** Birthday / anniversary / milestone reminders (separate Telegram message). */
 	digestDates: boolean;
 	/** New COE bidding-round alerts. */
@@ -11,6 +12,7 @@ export type NotifyPrefs = {
 
 export const DEFAULT_NOTIFY_PREFS: NotifyPrefs = {
 	digestTrends: true,
+	digestShows: true,
 	digestDates: true,
 	coe: false
 };
@@ -32,6 +34,7 @@ export function parseNotifyPrefs(raw: unknown): NotifyPrefs {
 	const obj = source && typeof source === 'object' ? (source as Record<string, unknown>) : {};
 	return {
 		digestTrends: readBool(obj.digestTrends, DEFAULT_NOTIFY_PREFS.digestTrends),
+		digestShows: readBool(obj.digestShows, readBool(obj.digestTrends, DEFAULT_NOTIFY_PREFS.digestShows)),
 		digestDates: readBool(obj.digestDates, DEFAULT_NOTIFY_PREFS.digestDates),
 		coe: readBool(obj.coe, DEFAULT_NOTIFY_PREFS.coe)
 	};
@@ -40,6 +43,7 @@ export function parseNotifyPrefs(raw: unknown): NotifyPrefs {
 export function mergeNotifyPrefs(current: NotifyPrefs, patch: Partial<NotifyPrefs>): NotifyPrefs {
 	return {
 		digestTrends: patch.digestTrends ?? current.digestTrends,
+		digestShows: patch.digestShows ?? current.digestShows,
 		digestDates: patch.digestDates ?? current.digestDates,
 		coe: patch.coe ?? current.coe
 	};

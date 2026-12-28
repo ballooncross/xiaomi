@@ -32,6 +32,7 @@ function normalizePatch(raw: unknown): Partial<NotifyPrefs> {
 	const obj = raw as Record<string, unknown>;
 	const patch: Partial<NotifyPrefs> = {};
 	if (typeof obj.digestTrends === 'boolean') patch.digestTrends = parsed.digestTrends;
+	if (typeof obj.digestShows === 'boolean') patch.digestShows = parsed.digestShows;
 	if (typeof obj.digestDates === 'boolean') patch.digestDates = parsed.digestDates;
 	if (typeof obj.coe === 'boolean') patch.coe = parsed.coe;
 	return patch;

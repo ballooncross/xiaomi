@@ -53,19 +53,12 @@ export async function sendTelegramToSubscribers(
 		if (prefs[channel]) subscribers.push(user);
 	}
 
-	// Until someone opts in, keep ops continuity for linked admins (pre-subscription era).
-	let targets = subscribers;
-	let mode = 'subscribers';
-	if (targets.length === 0) {
-		const adminEmails = new Set(parseEmailList(env.ADMIN_EMAILS));
-		targets = linked.filter((u) => adminEmails.has(u.email.toLowerCase()));
-		mode = 'admin-fallback';
-	}
+	const targets = subscribers;
 
 	if (targets.length === 0) {
 		return {
 			ok: false,
-			detail: `No ${channel} subscribers (and no admin Telegram fallback)`,
+			detail: `No ${channel} subscribers`,
 			notified: 0
 		};
 	}
@@ -80,7 +73,7 @@ export async function sendTelegramToSubscribers(
 
 	return {
 		ok: notified > 0,
-		detail: `${mode} ${details.join('; ')}`,
+		detail: `subscribers ${details.join('; ')}`,
 		notified
 	};
 }

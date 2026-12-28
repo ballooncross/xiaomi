@@ -155,6 +155,7 @@ async function sendDigestForUser(
     userId ? db.getNotifyPrefs(userId) : Promise.resolve(null)
   ]);
   const wantTrends = prefs?.digestTrends ?? true;
+  const wantShows = prefs?.digestShows ?? true;
   const wantDates = prefs?.digestDates ?? true;
 
   if (!chatId) {
@@ -164,32 +165,37 @@ async function sendDigestForUser(
   let notified = 0;
   const details: string[] = [];
 
-  const selectedItems = selectDigestItems(items);
-  if (wantTrends && selectedItems.length > 0) {
-    const digest = buildTemplateDigest(selectedItems);
-    const trendMessage = renderTelegramDigest(digest);
-    const telegram = await sendTelegramMessage(env, trendMessage, chatId);
-    if (telegram.ok) {
-      notified += 1;
-      for (const item of selectedItems) {
-        await logDb.logNotification({
-          itemId: item.id,
-          channel: 'telegram',
-          type: deliveryType,
-          status: 'sent',
-          message: ''
-        });
+  for (const [channel, enabled, channelItems] of [
+    ['trends', wantTrends, items.filter((item) => item.kind !== 'concert')],
+    ['shows', wantShows, items.filter((item) => item.kind === 'concert')]
+  ] as const) {
+    const selectedItems = selectDigestItems(channelItems);
+    if (enabled && selectedItems.length > 0) {
+      const digest = buildTemplateDigest(selectedItems);
+      const digestMessage = renderTelegramDigest(digest);
+      const telegram = await sendTelegramMessage(env, digestMessage, chatId);
+      if (telegram.ok) {
+        notified += 1;
+        for (const item of selectedItems) {
+          await logDb.logNotification({
+            itemId: item.id,
+            channel: 'telegram',
+            type: deliveryType,
+            status: 'sent',
+            message: ''
+          });
+        }
       }
+      details.push(`${channel}:${telegram.detail}`);
+      await logDb.logNotification({
+        channel: 'telegram',
+        type: userId ? `${type}_${channel}:${userId}` : `${type}_${channel}`,
+        status: telegram.ok ? 'sent' : 'skipped',
+        message: digestMessage
+      });
+    } else {
+      details.push(`${channel}:${enabled ? 'no-new-items' : 'skipped-unsubscribed'}`);
     }
-    details.push(`trends:${telegram.detail}`);
-    await logDb.logNotification({
-      channel: 'telegram',
-      type: userId ? `${type}_trends:${userId}` : `${type}_trends`,
-      status: telegram.ok ? 'sent' : 'skipped',
-      message: trendMessage
-    });
-  } else {
-    details.push(wantTrends ? 'trends:no-new-items' : 'trends:skipped-unsubscribed');
   }
 
   if (wantDates) {
