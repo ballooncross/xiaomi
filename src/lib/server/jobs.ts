@@ -4,6 +4,7 @@ import { buildReminderDigestMessage, buildTemplateDigest, renderTelegramDigest, 
 import { getDb } from './db';
 import { fetchBandsintownConcerts } from './fetchers/bandsintown';
 import { fetchTicketmasterConcerts } from './fetchers/ticketmaster';
+import { fetchSingaporeConcerts, SingaporeConcertFetchError } from './fetchers/ticketmaster-sg';
 import { buildTrendSearchItems } from './fetchers/trends';
 import { isCronJobFeatureEnabled } from './features';
 import { fallbackSummary, isStaleItem, scoreItem } from './scoring';
@@ -15,10 +16,19 @@ export { runCoeCheckJob } from './coe';
 export async function runConcertFetchJob(env: Env): Promise<JobResult> {
   const db = getDb(env);
   const topics = await db.listTopicsForIngestion();
-  const fetched = [
-    ...(await fetchTicketmasterConcerts(env, topics)),
-    ...(await fetchBandsintownConcerts(env, topics))
-  ];
+  const providers = ['Ticketmaster SG', 'Ticketmaster Discovery', 'Bandsintown'];
+  const results = await Promise.allSettled([
+    fetchSingaporeConcerts(), fetchTicketmasterConcerts(env, topics), fetchBandsintownConcerts(env, topics)
+  ]);
+  const fetched: RadarItem[] = [];
+  const failures: string[] = [];
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled') fetched.push(...result.value);
+    else {
+      if (result.reason instanceof SingaporeConcertFetchError) fetched.push(...result.reason.items);
+      failures.push(`${providers[index]}: ${result.reason instanceof Error ? result.reason.message : 'fetch failed'}`);
+    }
+  });
 
   let inserted = 0;
   let updated = 0;
@@ -38,8 +48,8 @@ export async function runConcertFetchJob(env: Env): Promise<JobResult> {
     else updated += 1;
   }
 
-  const detail = `concert fetch considered ${fetched.length} items`;
-  await db.logJob({ jobName: 'fetch-concerts', status: 'ok', detail });
+  const detail = `concert fetch considered ${fetched.length} items${failures.length ? `; ${failures.join('; ')}` : ''}`;
+  await db.logJob({ jobName: 'fetch-concerts', status: failures.length ? 'error' : 'ok', detail });
   return { inserted, updated, considered: fetched.length, notified: 0, detail };
 }
 
