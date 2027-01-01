@@ -20,6 +20,15 @@ describe('scoreItem', () => {
     expect(scored.score).toBe(100);
   });
 
+  it('sinks a deprioritized performer below an unmatched show instead of boosting it', () => {
+    const show = (title: string) => ({ ...demoItems[0], title, summary: '', description: '', artists: [], score: 0, status: 'new' as const });
+    const rule = { id: 'concerts-jay-chou', feed: 'concerts' as const, name: 'Jay Chou', aliases: [], category: 'general' as const, priority: 5, mode: 'deprioritize' as const, enabled: true };
+    const muted = scoreItem(show('Jay Chou Carnival World Tour in Singapore'), [rule]);
+    const other = scoreItem(show('Maroon 5 Asia 2027 in Singapore'), [rule]);
+    expect(muted.status).toBe('new');
+    expect(muted.score).toBeLessThan(other.score - 30);
+  });
+
   it('dismisses items that match a blacklist preference', () => {
     const scored = scoreItem(
       {

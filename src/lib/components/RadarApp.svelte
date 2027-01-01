@@ -24,6 +24,7 @@
     WatchTopic
   } from '$lib/server/types';
   import { onMount } from 'svelte';
+  import { guessPerformer, isDeprioritizedItem, itemMatchesTopic } from '$lib/interests';
   import { lunarDate, parseYmd, todayInSingaporeYmd } from '$lib/lunar-calendar';
   import type { RadarPageData } from '$lib/server/radar-page-load';
   import type { FeatureId, FeatureRole } from '$lib/server/features';
@@ -44,7 +45,7 @@
   function featureAllowed(id: FeatureId): boolean {
     return Boolean(data.features?.[id]?.allowed);
   }
-  type PreferenceView = WatchTopic['feed'] | 'all' | 'blacklist';
+  type PreferenceView = WatchTopic['feed'] | 'all' | 'deprioritize' | 'blacklist';
   type ReminderView = DateReminder & {
     nextDate: string;
     daysLeft: number;
@@ -264,6 +265,10 @@
   let featurePendingId = $state<string | null>(null);
   let featureMessage = $state('');
   let dedupPending = $state<string | null>(null);
+  let performerRuleItemId = $state<string | null>(null);
+  let performerRuleName = $state('');
+  let performerRuleError = $state('');
+  let performerRulePending = $state(false);
   let dedupResult = $state<{ itemId: string; found: number } | null>(null);
   let nlInterestText = $state('');
   let nlInterestPending = $state(false);
@@ -425,6 +430,7 @@
     { id: 'all', label: '全部' },
     { id: 'concerts', label: '演出追踪' },
     { id: 'trends', label: '趋势兴趣' },
+    { id: 'deprioritize', label: '低优先' },
     { id: 'blacklist', label: '已屏蔽' }
   ];
 
@@ -461,10 +467,17 @@
       .filter((item) => item.kind === 'concert' && item.startsAt && item.status !== 'dismissed' && item.status !== 'viewed' && !item.viewedAt)
       .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!))
   );
+  const activeConcertItems = $derived(upcomingConcertItems.filter((item) => !isDeprioritizedItem(item, topics)));
+  const lowPriorityConcertItems = $derived(upcomingConcertItems.filter((item) => isDeprioritizedItem(item, topics)));
   const timelineItems = $derived(
     activeView === 'concerts'
-      ? upcomingConcertItems.filter((item) => !visibleItems.slice(0, 3).some((shown) => shown.id === item.id))
-      : upcomingConcertItems.slice(0, 4)
+      ? activeConcertItems.filter((item) => !visibleItems.slice(0, 3).some((shown) => shown.id === item.id))
+      : activeConcertItems.slice(0, 4)
+  );
+  const performerRuleMatchCount = $derived(
+    performerRuleName.trim()
+      ? upcomingConcertItems.filter((item) => itemMatchesTopic(item, { name: performerRuleName, aliases: [] })).length
+      : 0
   );
   const savedViewItems = $derived(
     savedItems
@@ -472,14 +485,14 @@
       .filter((item) => matchesSearch(item, searchQuery))
   );
   const savedItemCount = $derived(savedItems.filter(isSavedItem).length);
-  const watchTopics = $derived(topics.filter((topic) => topic.feed === 'concerts' && topic.mode !== 'blacklist'));
-  const interestTopics = $derived(topics.filter((topic) => topic.feed === 'trends' && topic.mode !== 'blacklist'));
+  const watchTopics = $derived(topics.filter((topic) => topic.feed === 'concerts' && topic.mode === 'follow'));
+  const interestTopics = $derived(topics.filter((topic) => topic.feed === 'trends' && topic.mode === 'follow'));
   const blacklistTopics = $derived(topics.filter((topic) => topic.mode === 'blacklist'));
   const filteredPreferenceTopics = $derived(
     filterPreferenceTopics(topics, preferenceQuery, preferenceView, preferenceLimit)
   );
   const preferenceMatchCount = $derived(countPreferenceTopics(topics, preferenceQuery, preferenceView));
-  const followedTopicCount = $derived(topics.filter((topic) => topic.mode !== 'blacklist').length);
+  const followedTopicCount = $derived(topics.filter((topic) => topic.mode === 'follow').length);
   const needsOnboarding = $derived(
     Boolean(data.user) && (!telegramLinked || reminders.length === 0 || followedTopicCount === 0)
   );
@@ -557,6 +570,42 @@
     } finally {
       feedbackPending = null;
     }
+  }
+
+  function openPerformerRule(item: RadarItem) {
+    performerRuleItemId = performerRuleItemId === item.id ? null : item.id;
+    performerRuleName = guessPerformer(item);
+    performerRuleError = '';
+  }
+
+  async function addPerformerRule(mode: 'deprioritize' | 'blacklist') {
+    const name = performerRuleName.trim();
+    if (name.length < 2 || (/^[\x00-\x7f]+$/.test(name) && name.length < 3)) {
+      performerRuleError = '名称太短，会误伤其他演出。';
+      return;
+    }
+    performerRulePending = true;
+    performerRuleError = '';
+    try {
+      const response = await fetch('/api/watchlist', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name, feed: 'concerts', category: 'general', priority: 3, mode })
+      });
+      if (!response.ok) throw new Error();
+      const result = (await response.json()) as { topics?: WatchTopic[]; items?: RadarItem[] };
+      if (result.topics) topics = result.topics;
+      if (result.items) items = result.items;
+      performerRuleItemId = null;
+    } catch {
+      performerRuleError = '保存失败，请重试。';
+    } finally {
+      performerRulePending = false;
+    }
+  }
+
+  function deprioritizingTopics(item: RadarItem) {
+    return topics.filter((topic) => topic.enabled && topic.mode === 'deprioritize' && topic.feed === 'concerts' && itemMatchesTopic(item, topic));
   }
 
   async function markDuplicate(itemId: string) {
@@ -1234,8 +1283,9 @@
       body: JSON.stringify({ ...topic, mode })
     }).then(async (response) => {
       if (response.ok) {
-        const result = (await response.json()) as { topic: WatchTopic };
+        const result = (await response.json()) as { topic: WatchTopic; items?: RadarItem[] };
         topics = topics.map((t) => (t.id === topic.id ? result.topic : t));
+        if (result.items) items = result.items;
       }
     });
   }
@@ -1471,9 +1521,9 @@
 
   function matchesPreferenceTopic(topic: WatchTopic, query: string, view: PreferenceView) {
     if (view !== 'all') {
-      if (view === 'blacklist') {
+      if (view === 'blacklist' || view === 'deprioritize') {
         if (topic.mode !== view) return false;
-      } else if (topic.feed !== view || topic.mode === 'blacklist') {
+      } else if (topic.feed !== view || topic.mode !== 'follow') {
         return false;
       }
     }
@@ -1496,11 +1546,13 @@
 
   function getAddWatchTitle(feed: WatchTopic['feed'], mode: WatchTopic['mode']) {
     if (mode === 'blacklist') return '添加屏蔽规则';
+    if (mode === 'deprioritize') return '添加低优先规则';
     return feed === 'concerts' ? '添加演出追踪' : '添加趋势兴趣';
   }
 
   function getAddWatchHint(feed: WatchTopic['feed'], category: string, mode: WatchTopic['mode']) {
     if (mode === 'blacklist') return feed === 'concerts' ? '隐藏匹配的演出活动' : '隐藏匹配的趋势内容';
+    if (mode === 'deprioritize') return feed === 'concerts' ? '匹配的演出排到最后，不会隐藏' : '匹配的趋势排名靠后，不会隐藏';
     if (feed === 'concerts') return '只跟踪新加坡演唱会和现场演出，不抓取音乐人新闻或娱乐八卦';
     if (category === 'business') return '跟踪公司、产品、市场或创业机会信号';
     if (category === 'career') return '跟踪岗位市场、技能和招聘信号';
@@ -1510,6 +1562,7 @@
 
   function getAddWatchPlaceholder(feed: WatchTopic['feed'], category: string, mode: WatchTopic['mode']) {
     if (mode === 'blacklist') return '例如：要隐藏的艺人或活动关键词';
+    if (mode === 'deprioritize') return '例如：不太感兴趣的艺人或活动关键词';
     if (feed === 'concerts') return '例如：TWICE、Coldplay、陈奕迅';
     if (category === 'business') return '例如：Dreame、追觅、消费硬件风险';
     if (category === 'career') return '例如：新加坡 AI 产品岗位';
@@ -1519,7 +1572,7 @@
 
   function preferenceMeta(topic: WatchTopic) {
     const type = topic.feed === 'concerts' ? '演出追踪' : '趋势兴趣';
-    const mode = topic.mode === 'blacklist' ? '已屏蔽' : '已关注';
+    const mode = topic.mode === 'blacklist' ? '已屏蔽' : topic.mode === 'deprioritize' ? '低优先' : '已关注';
     const categories: Record<string, string> = {
       business: '商业',
       career: '职业',
@@ -2039,11 +2092,16 @@
         </div>
         <div class="topic-actions">
           <button type="button" onclick={() => startEditTopic(topic)}>编辑</button>
-          {#if topic.mode === 'blacklist'}
+          {#if topic.mode !== 'follow'}
             <button type="button" disabled={topicPending === topic.id} onclick={() => updateTopicMode(topic, 'follow')}>
               关注
             </button>
-          {:else}
+          {/if}
+          {#if topic.mode === 'deprioritize'}
+            <button type="button" disabled={topicPending === topic.id} onclick={() => updateTopicMode(topic, 'blacklist')}>
+              屏蔽
+            </button>
+          {:else if topic.mode === 'follow'}
             <button type="button" disabled={topicPending === topic.id} onclick={() => updateTopicMode(topic, 'blacklist')}>
               屏蔽
             </button>
@@ -2192,6 +2250,7 @@
                 </select>
                 <select bind:value={newWatchMode} aria-label="偏好模式">
                   <option value="follow">关注</option>
+                  <option value="deprioritize">降低优先级</option>
                   <option value="blacklist">屏蔽</option>
                 </select>
                 {#if newWatchFeed === 'trends'}
@@ -2262,6 +2321,7 @@
                 </select>
                 <select bind:value={editWatchMode} aria-label="偏好模式">
                   <option value="follow">关注</option>
+                  <option value="deprioritize">降低优先级</option>
                   <option value="blacklist">屏蔽</option>
                 </select>
                 {#if editWatchFeed === 'trends'}
@@ -2954,10 +3014,64 @@
                 </div>
                 <h3>{item.title}</h3>
                 <p>{item.summary}</p>
-                {#if item.url}
-                  <a class="source-link inline-source" href={item.url} target="_blank" rel="noreferrer">
-                    来源 · {sourceLabel(item)}
-                  </a>
+                <div class="timeline-links">
+                  {#if item.url}
+                    <a class="source-link inline-source" href={item.url} target="_blank" rel="noreferrer">
+                      来源 · {sourceLabel(item)}
+                    </a>
+                  {/if}
+                  {#each (item.relatedSources ?? []).slice(0, 4) as related}
+                    <a class="source-link inline-source related-source" href={related.url} target="_blank" rel="noreferrer">
+                      {related.source}
+                    </a>
+                  {/each}
+                </div>
+                <div class="story-actions timeline-actions">
+                  <button
+                    class="small-button primary"
+                    disabled={feedbackPending === `${item.id}:track`}
+                    onclick={() => sendFeedback(item.id, 'track')}
+                  >重点跟踪</button>
+                  <button
+                    class="small-button"
+                    disabled={feedbackPending === `${item.id}:save`}
+                    onclick={() => sendFeedback(item.id, 'save')}
+                  >保存</button>
+                  <button
+                    class="small-button"
+                    disabled={feedbackPending === `${item.id}:not_relevant`}
+                    onclick={() => sendFeedback(item.id, 'not_relevant')}
+                  >不感兴趣</button>
+                  <button
+                    class="small-button"
+                    disabled={dedupPending === item.id}
+                    onclick={() => markDuplicate(item.id)}
+                  >{dedupPending === item.id ? '查找中...' : '重复'}</button>
+                  <button
+                    class="small-button"
+                    aria-expanded={performerRuleItemId === item.id}
+                    onclick={() => openPerformerRule(item)}
+                  >艺人偏好</button>
+                  {#if dedupResult?.itemId === item.id}
+                    <span class="chip">{dedupResult.found > 0 ? `合并了 ${dedupResult.found} 个重复` : '未找到重复'}</span>
+                  {/if}
+                  {#if item.status === 'tracking'}
+                    <span class="chip hot">重点跟踪</span>
+                  {:else if item.status === 'saved'}
+                    <span class="chip hot">已保存</span>
+                  {/if}
+                </div>
+                {#if performerRuleItemId === item.id}
+                  <div class="performer-rule">
+                    <input bind:value={performerRuleName} aria-label="艺人或演出名称" />
+                    <span class="quiet-copy">匹配 {performerRuleMatchCount} 场即将到来的演出，仅影响你的账号</span>
+                    <div class="story-actions">
+                      <button class="small-button" disabled={performerRulePending} onclick={() => addPerformerRule('deprioritize')}>降低优先级</button>
+                      <button class="small-button" disabled={performerRulePending} onclick={() => addPerformerRule('blacklist')}>屏蔽</button>
+                      <button class="small-button" type="button" onclick={() => (performerRuleItemId = null)}>取消</button>
+                    </div>
+                    {#if performerRuleError}<p role="alert">{performerRuleError}</p>{/if}
+                  </div>
                 {/if}
               </div>
             </article>
@@ -2976,6 +3090,27 @@
             {/if}
           {/each}
         </section>
+        {#if activeView === 'concerts' && lowPriorityConcertItems.length > 0}
+          <details class="low-priority-concerts">
+            <summary>低优先级演出（{lowPriorityConcertItems.length}）</summary>
+            {#each lowPriorityConcertItems as item}
+              {@const date = formatDate(item.startsAt)}
+              <article class="low-priority-row">
+                <span class="low-priority-date">{date.month} {date.day}</span>
+                <span class="low-priority-title">{item.title}</span>
+                {#each deprioritizingTopics(item) as topic}
+                  <button
+                    class="small-button"
+                    type="button"
+                    title="取消对「{topic.name}」的降低优先级"
+                    disabled={topicPending === topic.id}
+                    onclick={() => removeTopic(topic)}
+                  >恢复 · {topic.name}</button>
+                {/each}
+              </article>
+            {/each}
+          </details>
+        {/if}
       {/if}
       {/if}
     </section>
@@ -3084,6 +3219,7 @@
         </select>
         <select bind:value={newWatchMode} aria-label="偏好模式">
           <option value="follow">关注</option>
+          <option value="deprioritize">降低优先级</option>
           <option value="blacklist">屏蔽</option>
         </select>
         {#if newWatchFeed === 'trends'}
@@ -3140,6 +3276,7 @@
         </select>
         <select bind:value={editWatchMode} aria-label="偏好模式">
           <option value="follow">关注</option>
+          <option value="deprioritize">降低优先级</option>
           <option value="blacklist">屏蔽</option>
         </select>
         {#if editWatchFeed === 'trends'}
@@ -4297,6 +4434,54 @@
     flex-wrap: wrap;
     gap: 8px;
     align-items: center;
+  }
+
+  .performer-rule {
+    margin-top: 10px;
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  .performer-rule input {
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font: inherit;
+  }
+
+  .low-priority-concerts {
+    margin-top: 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+
+  .low-priority-concerts summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .low-priority-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+    opacity: 0.75;
+  }
+
+  .low-priority-date {
+    min-width: 56px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .low-priority-title {
+    flex: 1 1 240px;
   }
 
   .timeline-actions {

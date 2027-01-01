@@ -19,6 +19,7 @@
 - Concert interests are event trackers only. Never send them to news search, AI trend prompts, trend scoring, trend feedback learning, active-story follow-ups, or interest optimization.
 - Trend `category` values classify results but never route ingestion. Concert entries use `general` because concerts are represented by `feed`, not by a category value.
 - Actual source subscriptions belong to the source subsystem. Do not model a source as a user interest keyword.
+- Interest `mode` is `follow`, `deprioritize` or `blacklist`, and every mode is per account. Only `follow` interests drive fetching, search prompts and score boosts; check `mode === 'follow'`, never `mode !== 'blacklist'`. `deprioritize` sinks matching items, `blacklist` hides them.
 - Ticketmaster SG answers every `/activity/detail/...` page with a 401 bot check, from Cloudflare and from this Mac. Read the `/categories/concerts` listing and follow its `.page-show-more` `data-action-url` pages instead; each card carries the show date, time, title, sale status and image.
 
 ## Versioned Deployments

@@ -1,4 +1,5 @@
 import { getDb } from '$lib/server/db';
+import { listRadarItems } from '$lib/server/radar-items';
 import { env as privateEnv } from '$env/dynamic/private';
 import { mergeLocalEnv } from '$lib/server/env';
 import { getFeatureAccess, type FeatureAccess, type FeatureId } from '$lib/server/features';
@@ -26,10 +27,9 @@ export async function loadRadarPageData(
 	const showAdminOps = features.admin_ops?.allowed ?? false;
 	const showIca = features.ica_check?.allowed ?? false;
 
-	const [trendItems, concertItems, savedItems, topics, reminders, icaTool, cronJobs, middleNav, telegramChatId, notifyPrefs, packages] =
+	const [items, savedItems, topics, reminders, icaTool, cronJobs, middleNav, telegramChatId, notifyPrefs, packages] =
 		await Promise.all([
-			db.listItems(80, undefined, 'trends'),
-			db.listItems(60, undefined, 'concerts'),
+			listRadarItems(db),
 			db.listSavedItems(),
 			db.listTopics(),
 			db.listReminders(),
@@ -44,7 +44,7 @@ export async function loadRadarPageData(
 	const telegramBotConfigured = Boolean(env?.TELEGRAM_BOT_TOKEN && env?.TELEGRAM_BOT_USERNAME);
 
 	return {
-		items: [...trendItems, ...concertItems].sort((a, b) => b.score - a.score),
+		items,
 		savedItems,
 		topics,
 		reminders: sortReminders(reminders).map((reminder) => ({ ...reminder, note: '' })),

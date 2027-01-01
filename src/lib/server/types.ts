@@ -1,6 +1,6 @@
 export type InterestFeed = 'concerts' | 'trends';
 export type TrendCategory = 'general' | 'business' | 'career' | 'life' | 'geopolitics';
-export type WatchMode = 'follow' | 'blacklist';
+export type WatchMode = 'follow' | 'deprioritize' | 'blacklist';
 export type OptimizeStatus = 'pending' | 'optimized' | 'locked';
 export type ItemKind = 'concert' | 'trend' | 'news' | 'opportunity' | 'insight';
 export type ItemStatus = 'new' | 'saved' | 'tracking' | 'dismissed' | 'viewed';

@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { env as privateEnv } from '$env/dynamic/private';
 import { getDb } from '$lib/server/db';
+import { listRadarItems } from '$lib/server/radar-items';
 import { mergeLocalEnv } from '$lib/server/env';
 import { requireSessionUser } from '$lib/server/request-auth';
 import { starterWatchTopics } from '$lib/server/seed';
@@ -24,6 +25,6 @@ export const POST: RequestHandler = async ({ platform, locals }) => {
 		ok: true,
 		added,
 		topics: await db.listTopics(),
-		items: await db.listItems(24)
+		items: await listRadarItems(db)
 	});
 };
