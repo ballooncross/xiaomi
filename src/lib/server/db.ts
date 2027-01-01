@@ -4,7 +4,7 @@ import type { CoeBiddingRound, CoeCategory } from '$lib/coe';
 import { DEFAULT_NOTIFY_PREFS, parseNotifyPrefs, type NotifyPrefs } from '$lib/notify-prefs';
 import { isCrossFeedInterestLeak, MAX_TREND_AGE_DAYS, scoreItem } from './scoring';
 import { defaultDateReminders, demoItems, defaultWatchTopics } from './seed';
-import { interestFeedOf, normalizeTrendCategory } from '$lib/interests';
+import { feedForItemKind, interestFeedOf, normalizeTrendCategory } from '$lib/interests';
 import type {
   AgentFeedItem,
   AgentOutcomeStats,
@@ -17,6 +17,7 @@ import type {
   DevRequestRunner,
   Env,
   FeedbackAction,
+  InterestFeed,
   JobRun,
   PreferenceSignal,
   RadarItem,
@@ -322,7 +323,7 @@ export abstract class RadarDb {
   abstract deleteTopic(topicId: string): Promise<void>;
   /** Union of every user's enabled follow topics, for ingestion/cron jobs — not scoped to this.userId. */
   abstract listTopicsForIngestion(): Promise<WatchTopic[]>;
-  abstract listItems(limit?: number, excludeNotificationType?: string): Promise<RadarItem[]>;
+  abstract listItems(limit?: number, excludeNotificationType?: string, feed?: InterestFeed): Promise<RadarItem[]>;
   abstract listSavedItems(): Promise<RadarItem[]>;
   abstract upsertItem(item: RadarItem): Promise<'inserted' | 'updated'>;
   abstract listReminders(): Promise<DateReminder[]>;
@@ -466,11 +467,12 @@ class MemoryRadarDb extends RadarDb {
     return dedupeTopicsByName(all);
   }
 
-  async listItems(limit = 30, excludeNotificationType?: string): Promise<RadarItem[]> {
+  async listItems(limit = 30, excludeNotificationType?: string, feed?: InterestFeed): Promise<RadarItem[]> {
     const cutoff = Date.now() - MAX_TREND_AGE_DAYS * 24 * 60 * 60 * 1000;
     const stateMap = getUserItemStateMap(this.uid);
     const topics = getUserTopics(this.uid).filter((topic) => topic.enabled);
     return memory.items
+      .filter((item) => !feed || feedForItemKind(item.kind) === feed)
       .map((item) => mergeItemWithState(item, stateMap.get(item.id)))
       .filter((item) => !excludeNotificationType || !memory.notifications.some(
         (notification) => notification.type === excludeNotificationType
@@ -1095,7 +1097,7 @@ class D1RadarDb extends RadarDb {
     }
   }
 
-  async listItems(limit = 30, excludeNotificationType?: string): Promise<RadarItem[]> {
+  async listItems(limit = 30, excludeNotificationType?: string, feed?: InterestFeed): Promise<RadarItem[]> {
     if (!this.userId) return [];
     const fetchLimit = Math.min(500, Math.max(limit * 5, 150));
     try {
@@ -1113,6 +1115,7 @@ class D1RadarDb extends RadarDb {
             LEFT JOIN user_item_state s ON s.item_id = i.id AND s.user_id = ?
           ) AS candidate
           WHERE status NOT IN ('dismissed', 'viewed')
+            AND (? IS NULL OR (kind = 'concert') = (? = 'concerts'))
             AND (? IS NULL OR NOT EXISTS (
               SELECT 1 FROM notifications n
               WHERE n.item_id = candidate.id AND n.type = ? AND n.status = 'sent'
@@ -1127,7 +1130,7 @@ class D1RadarDb extends RadarDb {
               )
             )
           ORDER BY score DESC, COALESCE(starts_at, published_at, created_at) ASC LIMIT ?`)
-        .bind(this.userId, excludeNotificationType ?? null, excludeNotificationType ?? null, fetchLimit)
+        .bind(this.userId, feed ?? null, feed ?? null, excludeNotificationType ?? null, excludeNotificationType ?? null, fetchLimit)
         .all<ItemRow>();
       const topics = await this.listTopics();
       return results
@@ -1138,7 +1141,9 @@ class D1RadarDb extends RadarDb {
         .sort((a, b) => b.score - a.score)
         .slice(0, limit);
     } catch (error) {
-      if (isMissingTableError(error) && !excludeNotificationType) return demoItems.slice(0, limit);
+      if (isMissingTableError(error) && !excludeNotificationType) {
+        return demoItems.filter((item) => !feed || feedForItemKind(item.kind) === feed).slice(0, limit);
+      }
       throw error;
     }
   }
