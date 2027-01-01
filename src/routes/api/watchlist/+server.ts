@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { getDb } from '$lib/server/db';
+import { listRadarItems } from '$lib/server/radar-items';
 import { env as privateEnv } from '$env/dynamic/private';
 import { mergeLocalEnv } from '$lib/server/env';
 import { requireSessionUser } from '$lib/server/request-auth';
@@ -24,7 +25,7 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
   const db = getDb(env, user.id);
   await db.upsertTopic(topic);
   await fetchForTopic(env, topic);
-  return json({ topic, items: await db.listItems(24), topics: await db.listTopics() });
+  return json({ topic, items: await listRadarItems(db), topics: await db.listTopics() });
 };
 
 export const PATCH: RequestHandler = async ({ request, platform, locals }) => {
@@ -39,7 +40,7 @@ export const PATCH: RequestHandler = async ({ request, platform, locals }) => {
   const db = getDb(env, user.id);
   await db.upsertTopic(topic);
   await fetchForTopic(env, topic);
-  return json({ topic, items: await db.listItems(24), topics: await db.listTopics() });
+  return json({ topic, items: await listRadarItems(db), topics: await db.listTopics() });
 };
 
 export const DELETE: RequestHandler = async ({ request, platform, locals }) => {
@@ -49,11 +50,11 @@ export const DELETE: RequestHandler = async ({ request, platform, locals }) => {
 
   const db = getDb(mergeLocalEnv(platform?.env as Env | undefined, privateEnv), user.id);
   await db.deleteTopic(body.id);
-  return json({ ok: true, items: await db.listItems(24), topics: await db.listTopics() });
+  return json({ ok: true, items: await listRadarItems(db), topics: await db.listTopics() });
 };
 
 async function fetchForTopic(env: Env, topic: WatchTopic): Promise<void> {
-  if (topic.mode === 'blacklist') return;
+  if (topic.mode !== 'follow') return;
   if (topic.feed === 'concerts') {
     await runConcertFetchJob(env);
     return;
@@ -73,7 +74,7 @@ function topicFromBody(body: WatchTopicInput): WatchTopic {
     aliases: normalizeAliases(body.aliases),
     category: feed === 'concerts' ? 'general' : normalizeTrendCategory(body.category),
     priority: clampPriority(body.priority),
-    mode: body.mode ?? 'follow',
+    mode: body.mode === 'blacklist' || body.mode === 'deprioritize' ? body.mode : 'follow',
     enabled: body.enabled ?? true,
     optimizeStatus: feed === 'concerts' ? 'locked' : body.optimizeStatus ?? 'pending'
   };

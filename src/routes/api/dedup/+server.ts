@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { getDb } from '$lib/server/db';
-import { findDuplicatesForItem, isProtectedItem, protectedItemRank } from '$lib/server/dedup';
+import { findConcertDuplicates, findDuplicatesForItem, isProtectedItem, protectedItemRank } from '$lib/server/dedup';
 import { env as privateEnv } from '$env/dynamic/private';
 import { mergeLocalEnv } from '$lib/server/env';
 import { requireSessionUser } from '$lib/server/request-auth';
@@ -24,17 +24,12 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
     return json({ error: 'Item not found' }, { status: 404 });
   }
 
-  const candidates = await db.listItemsForDedup(14);
   const adaptiveThreshold = await db.getAdaptiveDedupThreshold();
   const threshold = Math.max(0.35, adaptiveThreshold - 0.10);
 
-  const matches = findDuplicatesForItem(
-    triggerItem.title,
-    triggerItem.id,
-    triggerItem.url,
-    candidates,
-    threshold
-  );
+  const matches = triggerItem.kind === 'concert'
+    ? findConcertDuplicates(triggerItem, await db.listItems(200, undefined, 'concerts'))
+    : findDuplicatesForItem(triggerItem.title, triggerItem.id, triggerItem.url, await db.listItemsForDedup(14), threshold);
 
   if (matches.length === 0) {
     return json({ found: 0, message: '未找到相似的重复内容。' });

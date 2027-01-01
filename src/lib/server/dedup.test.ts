@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clusterForBackfill, dedupeBatch, extractOutlet, findDuplicatesForItem, findMatch, normalizeTitle, titleSimilarity, titleTokens } from './dedup';
+import { clusterForBackfill, dedupeBatch, extractOutlet, findConcertDuplicates, findDuplicatesForItem, findMatch, normalizeTitle, titleSimilarity, titleTokens } from './dedup';
 import type { DedupExisting } from './dedup';
 import type { RadarItem } from './types';
 
@@ -330,5 +330,20 @@ describe('dedupeBatch with custom threshold', () => {
     const highResult = dedupeBatch(candidates, [], 0.9);
     const lowResult = dedupeBatch(candidates, [], 0.3);
     expect(lowResult.duplicateCount).toBeGreaterThanOrEqual(highResult.duplicateCount);
+  });
+});
+
+describe('findConcertDuplicates', () => {
+  const concert = (title: string, startsAt: string, url: string) => makeItem({ kind: 'concert', sourceType: 'ticketmaster', title, startsAt, url });
+
+  it('matches the same performer across providers within a week, but not other Singapore tours', () => {
+    const trigger = concert('Jay Chou “Carnival Ⅱ” World Tour 2027 in Singapore 「晴天 新加坡 嘉年华Ⅱ」', '2027-01-08T20:00:00+08:00', 'https://ticketmaster.sg/activity/detail/27sg_jaychou');
+    const sameShow = concert('JAY CHOU CARNIVAL WORLD TOUR', '2027-01-09T19:30:00+08:00', 'https://www.bandsintown.com/e/1');
+    const sameDayOtherAct = concert('QWER 2nd TOUR < ROCKATION > IN SINGAPORE', '2027-01-08T20:00:00+08:00', 'https://ticketmaster.sg/activity/detail/27sg_qwer');
+    const otherTour = concert('milet ASIA TOUR 2027 in SINGAPORE', '2027-01-10T20:00:00+08:00', 'https://ticketmaster.sg/activity/detail/27sg_milet');
+    const laterLeg = concert('Jay Chou Carnival World Tour', '2027-06-01T20:00:00+08:00', 'https://www.bandsintown.com/e/2');
+
+    const matches = findConcertDuplicates(trigger, [trigger, sameShow, sameDayOtherAct, otherTour, laterLeg]);
+    expect(matches.map((match) => match.item.id)).toEqual([sameShow.id]);
   });
 });

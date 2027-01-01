@@ -1,7 +1,8 @@
 import type { FeedbackAction, RadarItem, WatchTopic } from './types';
-import { feedForItemKind } from '$lib/interests';
+import { feedForItemKind, itemMatchesTopic } from '$lib/interests';
 
 export const MAX_TREND_AGE_DAYS = 28;
+const DEPRIORITIZE_PENALTY = 40;
 
 const sourceWeight: Record<string, number> = {
   ticketmaster: 24,
@@ -33,9 +34,12 @@ export function scoreItem(item: RadarItem, topics: WatchTopic[], ctx?: ScoringCo
   let score = sourceWeight[item.sourceType] ?? 5;
 
   for (const topic of relevantTopics) {
-    if (!topic.enabled || topic.mode === 'blacklist') continue;
+    if (!topic.enabled || topic.mode !== 'follow') continue;
     const names = [topic.name, ...topic.aliases].map((value) => value.toLowerCase());
     if (names.some((name) => haystack.includes(name))) score += topic.priority * 10;
+  }
+  if (relevantTopics.some((topic) => topic.enabled && topic.mode === 'deprioritize' && itemMatchesTopic(item, topic))) {
+    score -= DEPRIORITIZE_PENALTY;
   }
 
   if (item.sourceId === 'ticketmaster-sg-popular') score += 10;

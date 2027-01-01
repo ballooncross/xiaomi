@@ -1,3 +1,4 @@
+import { guessPerformer } from '$lib/interests';
 import type { RadarItem, RelatedSource } from './types';
 
 /**
@@ -335,4 +336,47 @@ function summaryQuality(item: RadarItem): number {
   // A summary that just repeats the title adds nothing
   if (titleSimilarity(summary, item.title) > 0.9) return 1;
   return Math.min(summary.length, 300);
+}
+
+const CONCERT_NOISE = new Set([
+  'tour', 'world', 'asia', 'asiapacific', 'pacific', 'oceania', 'singapore', 'sg', 'live', 'concert', 'show',
+  'anniversary', 'edition', 'night', 'special', 'presents', 'present', 'featuring', 'feat', 'ft',
+  '新加坡', '加坡', '演唱', '唱会', '巡回', '回演', '世界', '界巡', '站'
+]);
+const MAX_CONCERT_DAY_GAP = 7;
+
+function concertTokens(title: string): Set<string> {
+  return new Set([...titleTokens(title)].filter((token) => !CONCERT_NOISE.has(token) && !/^\d+$/.test(token)));
+}
+
+function singaporeDay(iso: string): number {
+  return Math.floor((Date.parse(iso) + 8 * 60 * 60 * 1000) / 86_400_000);
+}
+
+/** Same performer in Singapore within a week, even when providers word the title differently. */
+export function findConcertDuplicates(trigger: RadarItem, candidates: RadarItem[]): DedupMatch[] {
+  if (!trigger.startsAt) return [];
+  const triggerDay = singaporeDay(trigger.startsAt);
+  const triggerTokens = concertTokens(trigger.title);
+  const triggerPerformer = normalizeTitle(guessPerformer(trigger));
+  const matches: DedupMatch[] = [];
+  for (const candidate of candidates) {
+    if (candidate.id === trigger.id || candidate.kind !== 'concert' || !candidate.startsAt) continue;
+    const sameUrl = Boolean(trigger.url) && (candidate.url === trigger.url || (candidate.relatedSources ?? []).some((rs) => rs.url === trigger.url));
+    if (!sameUrl && Math.abs(singaporeDay(candidate.startsAt) - triggerDay) > MAX_CONCERT_DAY_GAP) continue;
+    const candidatePerformer = normalizeTitle(guessPerformer(candidate));
+    const samePerformer = [triggerPerformer, candidatePerformer].every((name) => name.length >= 3)
+      && (normalizeTitle(candidate.title).includes(triggerPerformer) || normalizeTitle(trigger.title).includes(candidatePerformer));
+    const similarity = sameUrl ? 1 : Math.max(tokenSimilarity(triggerTokens, concertTokens(candidate.title)), samePerformer ? 0.8 : 0);
+    if (similarity >= 0.5) matches.push({ item: toDedupExisting(candidate), similarity });
+  }
+  return matches.sort((a, b) => b.similarity - a.similarity);
+}
+
+function toDedupExisting(item: RadarItem): DedupExisting {
+  return {
+    id: item.id, title: item.title, url: item.url, imageUrl: item.imageUrl, summary: item.summary,
+    score: item.score, status: item.status, savedAt: item.savedAt, trackingAt: item.trackingAt,
+    createdAt: item.createdAt, relatedSources: item.relatedSources ?? []
+  };
 }
