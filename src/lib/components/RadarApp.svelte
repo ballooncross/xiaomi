@@ -456,10 +456,15 @@
   );
   const shownTrendItems = $derived([...visibleItems.slice(0, 3), ...trendItems]);
   const unreadShownTrendCount = $derived(unreadShownTrendIds(shownTrendItems).length);
-  const timelineItems = $derived(
+  const upcomingConcertItems = $derived(
     items
       .filter((item) => item.kind === 'concert' && item.startsAt && item.status !== 'dismissed' && item.status !== 'viewed' && !item.viewedAt)
-      .slice(0, 4)
+      .sort((a, b) => Date.parse(a.startsAt!) - Date.parse(b.startsAt!))
+  );
+  const timelineItems = $derived(
+    activeView === 'concerts'
+      ? upcomingConcertItems.filter((item) => !visibleItems.slice(0, 3).some((shown) => shown.id === item.id))
+      : upcomingConcertItems.slice(0, 4)
   );
   const savedViewItems = $derived(
     savedItems
@@ -2851,7 +2856,11 @@
 
       <div class="section-title">
         <h2>{activeView === 'trends' ? '全部趋势分类' : '未来关注时间线'}</h2>
-        <span>{activeView === 'trends' ? '职业 · 商业 · 生活 · 地缘政治' : '演出优先视图'}</span>
+        {#if activeView === 'home'}
+          <a class="source-link" href={viewPaths.concerts}>查看全部演出 →</a>
+        {:else}
+          <span>{activeView === 'trends' ? '职业 · 商业 · 生活 · 地缘政治' : '演出优先视图'}</span>
+        {/if}
       </div>
       {#if activeView === 'trends'}
         <section class="timeline">
@@ -2953,6 +2962,7 @@
               </div>
             </article>
           {:else}
+            {#if upcomingConcertItems.length === 0}
             <article class="timeline-item">
               <div class="date trend-date">
                 <span><small>OK</small>0</span>
@@ -2963,6 +2973,7 @@
                 <p>TWICE 和 G.E.M. 的新加坡历史场次会被排除在这条未来时间线之外。</p>
               </div>
             </article>
+            {/if}
           {/each}
         </section>
       {/if}

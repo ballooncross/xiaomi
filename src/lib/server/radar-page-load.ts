@@ -26,9 +26,10 @@ export async function loadRadarPageData(
 	const showAdminOps = features.admin_ops?.allowed ?? false;
 	const showIca = features.ica_check?.allowed ?? false;
 
-	const [items, savedItems, topics, reminders, icaTool, cronJobs, middleNav, telegramChatId, notifyPrefs, packages] =
+	const [trendItems, concertItems, savedItems, topics, reminders, icaTool, cronJobs, middleNav, telegramChatId, notifyPrefs, packages] =
 		await Promise.all([
-			db.listItems(80),
+			db.listItems(80, undefined, 'trends'),
+			db.listItems(60, undefined, 'concerts'),
 			db.listSavedItems(),
 			db.listTopics(),
 			db.listReminders(),
@@ -43,7 +44,7 @@ export async function loadRadarPageData(
 	const telegramBotConfigured = Boolean(env?.TELEGRAM_BOT_TOKEN && env?.TELEGRAM_BOT_USERNAME);
 
 	return {
-		items,
+		items: [...trendItems, ...concertItems].sort((a, b) => b.score - a.score),
 		savedItems,
 		topics,
 		reminders: sortReminders(reminders).map((reminder) => ({ ...reminder, note: '' })),
